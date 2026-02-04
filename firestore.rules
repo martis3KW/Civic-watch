@@ -1,0 +1,179 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Helper functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+    
+    function isAdmin() {
+      return isAuthenticated() && 
+             exists(/databases/$(database)/documents/userRoles/$(request.auth.uid)) &&
+             get(/databases/$(database)/documents/userRoles/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    // TEMPORARY bootstrap: allow specific emails to self-assign admin once.
+    // IMPORTANT: Replace the placeholder with your real admin email(s), deploy, promote, then remove this block.
+    function isBootstrapAdmin() {
+      return isAuthenticated() &&
+             request.auth.token.email != null &&
+             // Replace with your admin email(s)
+             request.auth.token.email in ['replace-with-your-admin-email@example.com'];
+    }
+    
+    // Profiles collection
+    match /profiles/{userId} {
+      // Users can read their own profile, admins can read all
+      allow read: if isOwner(userId) || isAdmin();
+      
+      // Users can create their own profile during signup
+      allow create: if isOwner(userId) && 
+                      request.resource.data.keys().hasAll(['email', 'fullName', 'createdAt']);
+      
+      // Users can update their own profile
+      allow update: if isOwner(userId);
+      
+      // Only admins can delete
+      allow delete: if isAdmin();
+    }
+    
+    // User roles collection
+    match /userRoles/{userId} {
+      // Anyone authenticated can read roles (needed for permission checks)
+      allow read: if isAuthenticated();
+      
+      // Allow a user to create their own role document exactly once
+      // Default: role=citizen; Special cases: admin via bootstrap email
+      // DEVELOPMENT ONLY: Allow admin role creation for development (remove in production!)
+      allow create: if isOwner(userId) &&
+                     !exists(/databases/$(database)/documents/userRoles/$(userId)) &&
+                     request.resource.data.userId == request.auth.uid &&
+                     (
+                       (request.resource.data.keys().hasOnly(['userId', 'role', 'createdAt']) &&
+                        (
+                          request.resource.data.role == 'citizen' ||
+                          (isBootstrapAdmin() && request.resource.data.role == 'admin')
+                        )
+                       ) ||
+                       // DEVELOPMENT: Allow admin role creation without code (remove in production!)
+                       (request.resource.data.keys().hasOnly(['userId', 'role', 'createdAt', 'updatedAt']) &&
+                        request.resource.data.role == 'admin')
+                     );
+
+      // Allow self-update to admin for whitelisted email
+      // DEVELOPMENT ONLY: Allow self-update to admin without code (remove in production!)
+      allow update: if (
+                        isOwner(userId) && isBootstrapAdmin() &&
+                        request.resource.data.diff(resource.data).changedKeys().hasOnly(['role']) &&
+                        request.resource.data.role == 'admin'
+                      ) || (
+                        // DEVELOPMENT: Allow self-update to admin (remove in production!)
+                        isOwner(userId) &&
+                        request.resource.data.diff(resource.data).changedKeys().hasOnly(['role', 'updatedAt']) &&
+                        request.resource.data.role == 'admin'
+                      );
+
+      // Only admins can update/delete roles otherwise
+      allow update, delete: if isAdmin();
+    }
+    
+    // Departments collection
+    match /departments/{departmentId} {
+      // Anyone can read departments
+      allow read: if true;
+      
+      // Only admins can manage departments
+      allow write: if isAdmin();
+    }
+    
+    // Issues collection
+    match /issues/{issueId} {
+      // Anyone can read issues (public transparency)
+      allow read: if true;
+      
+      // Authenticated users can create issues (must be pending)
+      // Admins can create issues with any status
+      allow create: if isAuthenticated() &&
+                      request.resource.data.reporterId == request.auth.uid &&
+                      request.resource.data.keys().hasAll([
+                        'title', 'description', 'locationText', 
+                        'reporterId', 'status', 'createdAt', 'updatedAt'
+                      ]) &&
+                      (
+                        request.resource.data.status == 'pending' ||
+                        (isAdmin() && request.resource.data.status in ['pending', 'in_progress', 'resolved', 'closed'])
+                      );
+      
+      // Issue reporter can update their own issue (only certain fields)
+      // Admins can update any issue
+      allow update: if (isOwner(resource.data.reporterId) && 
+                       request.resource.data.diff(resource.data).affectedKeys()
+                         .hasOnly(['title', 'description', 'locationText', 'imageUrl', 'updatedAt'])) ||
+                       isAdmin();
+      
+      // Only admins can delete issues
+      allow delete: if isAdmin();
+    }
+    
+    // Comments collection
+    match /comments/{commentId} {
+      // Anyone can read comments
+      allow read: if true;
+      
+      // Authenticated users can create comments
+      allow create: if isAuthenticated() &&
+                      request.resource.data.userId == request.auth.uid &&
+                      request.resource.data.keys().hasAll([
+                        'issueId', 'userId', 'content', 'createdAt'
+                      ]);
+      
+      // Users can update their own comments
+      allow update: if isOwner(resource.data.userId) &&
+                      request.resource.data.diff(resource.data).affectedKeys()
+                        .hasOnly(['content', 'updatedAt']);
+      
+      // Users can delete their own comments, admins can delete any
+      allow delete: if isOwner(resource.data.userId) || isAdmin();
+    }
+    
+    // Upvotes collection
+    match /upvotes/{upvoteId} {
+      // Anyone can read upvotes
+      allow read: if true;
+      
+      // Authenticated users can create upvotes for issues
+      allow create: if isAuthenticated() &&
+                      request.resource.data.userId == request.auth.uid &&
+                      request.resource.data.keys().hasAll(['issueId', 'userId', 'createdAt']);
+      
+      // Users can delete their own upvotes
+      allow delete: if isOwner(resource.data.userId);
+      
+      // No updates allowed on upvotes
+      allow update: if false;
+    }
+    
+    // Issue events collection (activity log)
+    match /issueEvents/{eventId} {
+      // Anyone can read events
+      allow read: if true;
+      
+      // Only admins can create events (system-generated)
+      allow create: if isAdmin();
+      
+      // No updates or deletes allowed
+      allow update, delete: if false;
+    }
+    
+    // Block all other collections
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

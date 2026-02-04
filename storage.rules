@@ -1,0 +1,35 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    
+    // Helper function
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    function isOwner(userId) {
+      return request.auth.uid == userId;
+    }
+    
+    // Issue images - organized by user ID
+    match /issue-images/{userId}/{fileName} {
+      // Anyone can read issue images (public transparency)
+      allow read: if true;
+      
+      // Allow authenticated users to upload images
+      // Reduced max size to 5MB to stay within free tier limits
+      allow create: if isAuthenticated() &&
+                      request.resource.size < 5 * 1024 * 1024 && // Max 5MB
+                      request.resource.contentType.matches('image/.*');
+      
+      // Only the owner can update/delete their images
+      allow update, delete: if isAuthenticated() && isOwner(userId);
+    }
+    
+    // Block all other paths
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
