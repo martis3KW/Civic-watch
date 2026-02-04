@@ -1,4 +1,4 @@
-# 🏛️ Open Civic - Community Issue Reporting Platform
+# 🏛️ CivicWatch - Community Issue Reporting Platform
 
 A modern, full-stack civic engagement platform built with React, TypeScript, and Firebase. Empowers citizens to report and track community issues while enabling administrators to manage and resolve them efficiently.
 
@@ -295,4 +295,4 @@ Need help?
 
 ---
 
-**Built with ❤️ by the Open Civic team**
+**Built with ❤️ by the CivicWatch team**
